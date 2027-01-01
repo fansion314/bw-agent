@@ -94,7 +94,7 @@ def verify_filenames(directory, names):
     if {entry.name for entry in entries} != set(names) or any(
         entry.is_symlink() or not entry.is_file() or not entry.stat().st_size for entry in entries
     ):
-        raise ValueError("Unexpected, missing or empty release files")
+        raise ValueError(f"Unexpected, missing or empty release files. Expected {sorted(names)}, got {sorted(p.name for p in entries)}")
 
 
 def verify_aur(directory, tag, commit, package_digest):

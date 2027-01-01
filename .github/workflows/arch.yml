@@ -41,13 +41,17 @@ jobs:
           PKGREL: ${{ inputs.pkgrel || '1' }}
         run: |
           useradd -m builder
-          bash packaging/arch/build-ci.sh "$GITHUB_WORKSPACE" "$COMMIT" "$VERSION" "$PKGREL" "$RUNNER_TEMP/arch"
+          bash packaging/arch/build-ci.sh "$GITHUB_WORKSPACE" "$COMMIT" "$VERSION" "$PKGREL" "/tmp/bw-agent-arch"
+          version=$(awk -F '"' '/^version = / {print $2; exit}' Cargo.toml)
+          base="/tmp/bw-agent-arch/bw-agent-$version-$PKGREL"
+          test -s "$base-x86_64.pkg.tar.zst"
+          test -s "$base-aur.tar.gz"
+          # Use a single container path. Multiline runner.temp paths can mix
+          # host and container prefixes when Actions translates the input.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.source_sha != ''
         with:
           name: bw-agent-release-arch
-          path: |
-            ${{ runner.temp }}/arch/bw-agent-${{ inputs.version }}-${{ inputs.pkgrel }}-x86_64.pkg.tar.zst
-            ${{ runner.temp }}/arch/bw-agent-${{ inputs.version }}-${{ inputs.pkgrel }}-aur.tar.gz
+          path: /tmp/bw-agent-arch/*
           if-no-files-found: error
           compression-level: 0
