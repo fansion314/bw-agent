@@ -248,9 +248,11 @@ def publish(tag, directory, commit, tag_object):
     verify_tag(tag, tag_object)
     if find_release(tag):
         raise ValueError(f"A draft or published release already exists for {tag}")
+    # The tag already exists and is verified before and after the upload.
+    # Let GitHub resolve it directly when the workflow runs from a newer main.
     subprocess.run([
         "gh", "release", "create", tag, "-R", f"github.com/{REPO}", "--draft", "--verify-tag",
-        "--target", commit, "--title", tag, "--notes", f"Built from commit {commit}.",
+        "--title", tag, "--notes", f"Built from commit {commit}.",
         *(str(directory / name) for name in expected),
     ], check=True)
     draft = find_release(tag)
