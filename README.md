@@ -4,13 +4,28 @@
 
 ## 使用入口
 
+- [GitHub 正式发行版 v0.1.0](https://github.com/fansion314/bw-agent/releases/tag/v0.1.0)
 - [完整使用与配置手册](docs/usage.zh-CN.md)：安装、登录、密码库管理、SSH/Git、解锁和授权模式、后台服务、代理、排错。
 - [配置项速查](docs/usage.zh-CN.md#配置项速查)：默认值、可选值及修改方式。
 - [常见问题](docs/usage.zh-CN.md#常见问题)：已登录但同步失败、旧 daemon、TLS 错误、SSH 无密钥或审批超时。
 
+## 安装
+
+Arch Linux x86_64 先按[软件包仓库说明](https://github.com/fansion314/packages#arch-linux--cachyos直接用-pacman)配置 `fansionia` 仓库，再执行 `sudo pacman -Syu fansionia/bw-agent`。也可配置该仓库的 paru 配方源后，选择 `paru -S bw-agent` 或 `paru -S bw-agent-bin`。
+
+Apple Silicon Mac 需要 macOS 15 或更高版本。首次安装时，从下面的 GitHub 主源和 CNB 镜像中任选一个。
+
+```sh
+brew tap fansionia/tap https://github.com/fansion314/packages.git
+# 或 brew tap fansionia/tap https://cnb.cool/fansionia/packages
+brew install fansionia/tap/bw-agent
+```
+
+安装后执行 `bw-agent --version`。升级现有安装或迁移到用户级服务时，参见[后台服务与升级](docs/usage.zh-CN.md#后台服务与升级)。
+
 ## 快速开始
 
-以下命令假设 `bw-agent` 已加入 PATH。直接使用工作区二进制时，将命令中的 `bw-agent` 替换为 `./artifacts/macos-arm64/bw-agent`。
+以下命令假设 `bw-agent` 已加入 PATH。
 
 ```sh
 # 首次登录；按提示输入主密码和账号所需的验证码
@@ -61,21 +76,17 @@ bw-agent approvals watch
 bw-agent keyring enroll --mode system
 # 或选择自动恢复：bw-agent keyring enroll --mode auto
 
-# 使用稳定的安装路径后，安装用户级后台服务
+# 由 launchd 或 systemd --user 接管后台服务
 bw-agent service install
 ```
 
 保存到系统密码库的是**解锁密钥**，不是主密码。密码库自动解锁与 SSH 自动授权是独立设置，详见[解锁与签名授权](docs/usage.zh-CN.md#解锁方式与签名授权)。
 
-## 平台与验证范围
+## 平台支持
 
 macOS 支持普通登录钥匙串和应用层 Touch ID 认证，可使用免费 ad-hoc 签名，无需付费证书、provisioning profile 或 `.app` 包。Linux 使用 KDE KWallet 和可选的 polkit 授权，不修改 PAM/SDDM。
 
-当前工作区的 macOS 交付文件包含登录、旧格式密码库和网络代理修复，已通过 55 项应用自动化测试、严格 Clippy、签名后端到端测试及真实 API TLS 探测。已解锁真实账号完成了 16 项功能验证，包括读写同步、三类密钥的 SSH 登录、Git 签名和授权缓存。记录位于交付目录的 `validation.json` 与 `live-vault-validation.json`。
-
-Linux x86_64 交付文件包含会话监控自动重连与普通用户 polkit 调用修复，已验证桌面延迟启动、屏保服务重启和授权拒绝路径。Linux 构建与回归测试记录位于交付目录的 `linux-build-validation.json` 与日志中。现有 Linux GNU 产物要求 glibc 2.39 或更高；较旧系统应在其目标环境构建。
-
-Touch ID 成功路径、物理锁屏/睡眠及完整 Linux 桌面会话仍需要交互验收。暂不支持组织库管理、附件操作、主密码 reprompt 条目、SSO/FIDO2/API key 登录、邮件两步登录及 agent forwarding 授权。新设备邮件验证码与邮件两步登录不同，前者已支持。
+GitHub CI 覆盖 macOS ARM64 与 Linux x86_64 的构建和自动化测试。Touch ID 成功路径、物理锁屏和睡眠、完整 Linux 桌面会话需要在目标系统交互验证。暂不支持组织库管理、附件操作、主密码 reprompt 条目、SSO/FIDO2/API key 登录、邮件两步登录及 agent forwarding 授权。新设备邮件验证码与邮件两步登录不同，前者已支持。
 
 ## 从源码构建
 
@@ -88,13 +99,13 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 ```
 
-macOS 签名应针对独立交付副本，避免后续 Cargo 构建覆盖签名：
+从源码手动安装到 macOS 时，可对稳定安装位置中的程序执行 ad-hoc 签名：
 
 ```sh
-mkdir -p artifacts/macos-arm64
-install -m 0755 target/release/bw-agent artifacts/macos-arm64/bw-agent
-codesign --force --sign - --identifier world.fansionia.bw-agent artifacts/macos-arm64/bw-agent
-codesign --verify --strict artifacts/macos-arm64/bw-agent
+mkdir -p "$HOME/.local/bin"
+install -m 0755 target/release/bw-agent "$HOME/.local/bin/bw-agent"
+codesign --force --sign - --identifier world.fansionia.bw-agent "$HOME/.local/bin/bw-agent"
+codesign --verify --strict "$HOME/.local/bin/bw-agent"
 ```
 
 真实 SSH 隔离测试需要 `sshd`，只监听临时回环端口，使用临时主机密钥及授权文件：

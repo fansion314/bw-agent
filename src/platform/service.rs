@@ -28,11 +28,56 @@ fn systemd_escape(value: &str) -> String {
         .replace('$', "$$")
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn homebrew_prefix(executable: &Path) -> Option<&Path> {
+    if !executable.ends_with("bin/bw-agent") {
+        return None;
+    }
+    // A keg is <prefix>/Cellar/bw-agent/<version>; derive the prefix from the
+    // running binary so PATH and Homebrew environment variables cannot select it.
+    executable
+        .ancestors()
+        .nth(3)
+        .filter(|path| path.ends_with("Cellar/bw-agent"))
+        .and_then(|rack| rack.ancestors().nth(2))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn homebrew_opt_executable(executable: &Path) -> Result<Option<PathBuf>> {
+    let resolved = executable.canonicalize();
+    let Some(prefix) = resolved
+        .as_deref()
+        .ok()
+        .and_then(homebrew_prefix)
+        .or_else(|| homebrew_prefix(executable))
+    else {
+        return Ok(None);
+    };
+    let stable = prefix.join("opt/bw-agent/bin/bw-agent");
+    let resolved = resolved.with_context(|| {
+        format!(
+            "cannot resolve Homebrew executable {}",
+            executable.display()
+        )
+    })?;
+    anyhow::ensure!(
+        stable.canonicalize().is_ok_and(|target| target == resolved) && resolved.is_file(),
+        "Homebrew path {} does not point to {}; run service install with the linked Homebrew executable",
+        stable.display(),
+        resolved.display()
+    );
+    Ok(Some(stable))
+}
+
 pub fn definition(executable: &Path) -> Result<String> {
     anyhow::ensure!(
         executable.is_absolute(),
         "service executable must be absolute"
     );
+    #[cfg(target_os = "macos")]
+    let stable = homebrew_opt_executable(executable)?;
+    #[cfg(target_os = "macos")]
+    let executable = stable.as_deref().unwrap_or(executable);
     let executable = executable
         .to_str()
         .context("service executable must be UTF-8")?;
@@ -53,9 +98,10 @@ pub fn definition(executable: &Path) -> Result<String> {
 }
 
 pub async fn install(executable: &Path, home: &Path) -> Result<PathBuf> {
-    let contents = definition(executable)?;
+    let executable = executable.to_owned();
     let path = service_path(home)?;
     let path = blocking(move || {
+        let contents = definition(&executable)?;
         let parent = path.parent().context("invalid service path")?;
         fs::create_dir_all(parent)?;
         if let Ok(metadata) = fs::symlink_metadata(&path) {
@@ -133,9 +179,10 @@ pub async fn install(executable: &Path, home: &Path) -> Result<PathBuf> {
 }
 
 pub async fn validate(executable: &Path, home: &Path) -> Result<()> {
-    definition(executable)?;
+    let executable = executable.to_owned();
     let path = service_path(home)?;
     blocking(move || {
+        definition(&executable)?;
         if let Ok(metadata) = fs::symlink_metadata(&path) {
             anyhow::ensure!(
                 metadata.is_file() && !metadata.file_type().is_symlink(),
@@ -260,6 +307,81 @@ fn wait_for_launchagent_removal(service: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn executable_in(keg: &Path) -> PathBuf {
+        let executable = keg.join("bin/bw-agent");
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, b"bw-agent").unwrap();
+        executable
+    }
+
+    #[test]
+    fn homebrew_service_uses_the_matching_opt_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path().canonicalize().unwrap().join("Homebrew & tools");
+        let keg = prefix.join("Cellar/bw-agent/0.1.0");
+        let executable = executable_in(&keg);
+        let opt = prefix.join("opt/bw-agent");
+        fs::create_dir_all(opt.parent().unwrap()).unwrap();
+        symlink("../Cellar/bw-agent/0.1.0", &opt).unwrap();
+        let stable = opt.join("bin/bw-agent");
+        assert_eq!(
+            homebrew_opt_executable(&executable).unwrap().as_deref(),
+            Some(stable.as_path())
+        );
+        let linked = prefix.join("bin/bw-agent");
+        fs::create_dir_all(linked.parent().unwrap()).unwrap();
+        symlink("../Cellar/bw-agent/0.1.0/bin/bw-agent", &linked).unwrap();
+        assert_eq!(
+            homebrew_opt_executable(&linked).unwrap(),
+            Some(stable.clone())
+        );
+        #[cfg(target_os = "macos")]
+        {
+            let plist = definition(&executable).unwrap();
+            let escaped = xml_escape(stable.to_str().unwrap());
+            assert!(plist.contains(&format!("<string>{escaped}</string>")));
+            assert!(!plist.contains("/Cellar/"));
+        }
+
+        let standalone = executable_in(&prefix.join("manual"));
+        assert!(homebrew_opt_executable(&standalone).unwrap().is_none());
+        let standalone_definition = definition(&standalone).unwrap();
+        let standalone = standalone.to_str().unwrap();
+        #[cfg(target_os = "macos")]
+        assert!(standalone_definition.contains(&xml_escape(standalone)));
+        #[cfg(target_os = "linux")]
+        assert!(standalone_definition.contains(&systemd_escape(standalone)));
+    }
+
+    #[test]
+    fn homebrew_service_rejects_absent_broken_and_mismatched_opt_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let executable = executable_in(&temp.path().join("Cellar/bw-agent/0.1.0"));
+        let opt = temp.path().join("opt/bw-agent");
+        fs::create_dir_all(opt.parent().unwrap()).unwrap();
+        assert!(homebrew_opt_executable(&executable).is_err());
+
+        symlink("../Cellar/bw-agent/0.2.0", &opt).unwrap();
+        assert!(homebrew_opt_executable(&executable).is_err());
+        let linked_executable = executable_in(&temp.path().join("Cellar/bw-agent/0.2.0"));
+        assert!(homebrew_opt_executable(&executable).is_err());
+        #[cfg(target_os = "macos")]
+        assert!(definition(&executable).is_err());
+        assert_eq!(
+            homebrew_opt_executable(&linked_executable).unwrap(),
+            Some(
+                temp.path()
+                    .canonicalize()
+                    .unwrap()
+                    .join("opt/bw-agent/bin/bw-agent")
+            )
+        );
+        fs::remove_file(&executable).unwrap();
+        assert!(homebrew_opt_executable(&executable).is_err());
+    }
+
     #[tokio::test]
     async fn rejected_definition_is_preserved_without_service_activation() {
         let home = tempfile::tempdir().unwrap();
@@ -267,7 +389,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let retained = home.path().join("retained-definition");
         fs::write(&retained, "retain this file").unwrap();
-        std::os::unix::fs::symlink(&retained, &path).unwrap();
+        symlink(&retained, &path).unwrap();
         assert!(
             validate(Path::new("/example/bw-agent"), home.path())
                 .await

@@ -4,25 +4,34 @@
 
 ## 安装与命令路径
 
-在工作区中可以直接执行：
+项目发布页位于 [GitHub `fansion314/bw-agent` 的正式版 v0.1.0](https://github.com/fansion314/bw-agent/releases/tag/v0.1.0)。也可使用下列软件包渠道安装。
+
+### Arch Linux x86_64
+
+按[软件包仓库说明](https://github.com/fansion314/packages#arch-linux--cachyos直接用-pacman)添加 `fansionia` 仓库及签名密钥，然后随系统完整升级安装。
 
 ```sh
-./artifacts/macos-arm64/bw-agent --help
+sudo pacman -Syu fansionia/bw-agent
 ```
 
-如果希望使用简短的 `bw-agent` 命令，可将已签名二进制安装到稳定位置：
+也可按[配方仓库说明](https://github.com/fansion314/packages#arch-linux--cachyos用-paru-配方)配置 paru，再选择源码配方 `bw-agent` 或预构建包配方 `bw-agent-bin`。
 
 ```sh
-mkdir -p ~/.local/bin
-install -m 0755 ./artifacts/macos-arm64/bw-agent ~/.local/bin/bw-agent
-~/.local/bin/bw-agent --version
+paru -S bw-agent
+# 或 paru -S bw-agent-bin
 ```
 
-将 `~/.local/bin` 加入 PATH。bash/zsh 可在启动文件中设置 `export PATH="$HOME/.local/bin:$PATH"`；fish 可执行 `fish_add_path ~/.local/bin`。已有该路径时无需再次添加。
+### Apple Silicon Mac，macOS 15 或更高版本
 
-下文统一使用 `bw-agent`。未安装到 PATH 时，请替换为实际二进制路径。安装后台服务前先确定稳定的可执行文件位置，服务会记录安装时的绝对路径；不要让服务指向将被清理的 `target/`。
+首次安装时，任选下面一个来源添加 `fansionia/tap`。两者的安装命令相同。
 
-本手册只列操作步骤，不会自动安装程序、修改 shell 配置或启用后台服务。
+```sh
+brew tap fansionia/tap https://github.com/fansion314/packages.git
+# 或 brew tap fansionia/tap https://cnb.cool/fansionia/packages
+brew install fansionia/tap/bw-agent
+```
+
+下文使用 PATH 中的 `bw-agent`。安装后可用 `command -v bw-agent` 确认调用路径，再用 `bw-agent --version` 确认版本。从 GitHub 发行包或源码手动安装时，请把程序放在 `~/.local/bin` 等稳定位置并加入 PATH。
 
 ## 首次登录
 
@@ -322,19 +331,33 @@ bw-agent service install     # macOS launchd / Linux systemd --user
 bw-agent service uninstall   # 停止并卸载用户服务；不退出账号
 ```
 
-安装服务使用默认数据目录，不支持 `--data-dir`。安装/重新安装会接管现有独立 daemon，并确认新进程由服务管理器运行。内存中的解锁状态不会转移；手动模式下随后执行 `bw-agent unlock`。服务随用户会话启动，不是无需用户会话的系统级服务。
+`bw-agent service install` 使用默认数据目录。初次安装会停掉现有的独立 daemon，等待其退出，再启动并确认由服务管理器接管的新进程。也可重复执行该命令来重载已有服务。登录会话、配置、加密缓存和密钥选择可继续使用，手动解锁模式需重新执行 `bw-agent unlock`。服务随用户会话启动。
 
-更新可执行文件后，独立 daemon 使用以下流程：
+Homebrew 安装的 LaunchAgent 使用当前 Homebrew 前缀下的 `opt/bw-agent/bin/bw-agent`。安装服务时会确认该链接指向当前执行文件。Homebrew 升级更新链接后，服务下次启动会使用新版本。若从旧版 Cellar 目录执行命令时校验失败，请检查 Homebrew 安装后用 `"$(brew --prefix)/opt/bw-agent/bin/bw-agent" service install` 重试。手动安装的服务使用执行文件的绝对路径，请先将程序固定在 `~/.local/bin` 等稳定目录。
+
+通过当前安装渠道升级程序。
+
+```sh
+# pacman（完整系统升级）
+sudo pacman -Syu
+# paru（完整系统与配方升级）
+paru -Syu
+# Homebrew
+brew upgrade fansionia/tap/bw-agent
+```
+
+升级后，有用户级服务时运行新版 `bw-agent service install`，随后按需解锁。这样也可将此前指向手动安装文件或旧 Cellar 路径的 LaunchAgent 切换到 Homebrew 的稳定路径。如果旧程序仍在 PATH 前面，macOS 可用 `"$(brew --prefix)/opt/bw-agent/bin/bw-agent" service install`，Arch 可用 `/usr/bin/bw-agent service install`。需要暂停用户级服务时，执行 `bw-agent service uninstall`。
+
+继续使用独立 daemon 时，在程序升级后重启进程。
 
 ```sh
 bw-agent daemon stop
-# 此时替换已签名的可执行文件
 bw-agent daemon start
 bw-agent unlock
 bw-agent sync
 ```
 
-工作区里的交付文件已经被更新时，只需执行上面的四条 bw-agent 命令；不要重新 `login`。已经安装托管服务时，更新稳定路径中的程序后再次执行 `bw-agent service install`，然后按需解锁。需要暂停托管服务时使用 `service uninstall`，不要仅依赖 `daemon stop`。
+手动替换执行文件时，先停止独立 daemon，再替换文件并启动新版。已有有效登录会话时直接解锁即可。
 
 ## 代理、数据路径与诊断
 
@@ -384,5 +407,3 @@ bw-agent --data-dir /tmp/bwa-demo agent env --shell zsh
 | 自动模式在重启后不解锁 | 检查 `manual_lock`、钥匙串登记、桌面会话状态；手动 lock 后需显式 unlock |
 | `requires_login: true` | 服务端会话失效，执行 logout 后重新 login；保存的解锁密钥不能恢复已撤销会话 |
 | `item version conflict` | sync 后重新读取条目，再提交修改 |
-
-真实账号测试会留下带 `bw-agent verification` 前缀的合成条目在回收站；本次验收已移除全部活跃测试条目、停用测试密钥并恢复原配置。可在官方客户端确认后永久清理这些测试条目。
