@@ -2,8 +2,20 @@ name: Rust CI
 
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      pkgrel:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,20 +28,32 @@ jobs:
         include:
           - os: macos-15
             target: aarch64-apple-darwin
+            archive: macos-arm64
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+            archive: linux-x86_64-gnu
     runs-on: ${{ matrix.os }}
     env:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
       CARGO_INCREMENTAL: "0"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
+      - name: Verify release checkout
+        if: inputs.source_sha != ''
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - name: Rust stable
-        run: rustup update stable && rustup component add clippy rustfmt
-      - uses: mozilla-actions/sccache-action@v0.0.11
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy rustfmt
+          rustup target add ${{ matrix.target }}
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check code
@@ -49,12 +73,25 @@ jobs:
         env:
           BW_AGENT_TEST_BINARY: ${{ runner.temp }}/bw-agent
         run: cargo test --release --test daemon_e2e --locked --target ${{ matrix.target }}
-      - name: Package
+      - name: Package release binary
+        if: inputs.source_sha != ''
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+          VERSION: ${{ inputs.version }}
+          PKGREL: ${{ inputs.pkgrel }}
+          COPYFILE_DISABLE: '1'
         run: |
-          mkdir -p artifacts
-          tar -czf artifacts/bw-agent-${{ matrix.target }}.tar.gz -C "$RUNNER_TEMP" bw-agent -C "$GITHUB_WORKSPACE" README.md LICENSE packaging docs
-      - uses: actions/upload-artifact@v7
+          mkdir -p "$RUNNER_TEMP/release"
+          files=(README.md LICENSE docs)
+          if [[ "$ARCHIVE" == linux-* ]]; then
+            files+=(packaging/world.fansionia.bw-agent.policy)
+          fi
+          tar -czf "$RUNNER_TEMP/release/bw-agent-$VERSION-$ARCHIVE-r$PKGREL.tar.gz" \
+            -C "$RUNNER_TEMP" bw-agent -C "$GITHUB_WORKSPACE" "${files[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.source_sha != ''
         with:
-          name: bw-agent-${{ matrix.target }}
-          path: artifacts/*.tar.gz
+          name: bw-agent-release-${{ matrix.archive }}
+          path: ${{ runner.temp }}/release/bw-agent-${{ inputs.version }}-${{ matrix.archive }}-r${{ inputs.pkgrel }}.tar.gz
           if-no-files-found: error
+          compression-level: 0
